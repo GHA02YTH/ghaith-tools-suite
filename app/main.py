@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ghaith Tools Suite 3.0 — جناح أدوات صيانة الهواتف الكامل
+Ghaith Tools Suite 3.1 — جناح أدوات صيانة الهواتف الكامل
 من تطوير غيث طالب.
 لوحة تحكم + كتالوج أدوات + أدوات مدمجة أصلية + سجل صيانة
 + فحص تحديثات + نظام ترخيص خاص.
@@ -28,7 +28,7 @@ from tkinter import filedialog, messagebox, ttk
 import license_core
 
 APP_NAME = "Ghaith Tools Suite"
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.1.0"
 APP_AUTHOR = "غيث طالب"
 CATEGORIES = ["الكل", "المفضلة", "سامسونج", "شاومي", "هواوي", "آيفون", "أدوات عامة"]
 ACCENTS = {"أحمر": "#e94560", "أزرق": "#3a86ff", "أخضر": "#2ec4b6",
@@ -625,6 +625,14 @@ class App(tk.Tk):
              self.builtin_backup),
             ("💾 معلومات النظام", "نظام التشغيل والمعالج والذاكرة والمساحة",
              self.builtin_system),
+            ("🌐 تفريغ ذاكرة DNS", "مسح كاش DNS لحل مشاكل الاتصال والمواقع",
+             self.builtin_flush_dns),
+            ("🛡️ فحص بروكسي النظام", "عرض إعدادات البروكسي الحالية للقراءة فقط",
+             self.builtin_proxy_status),
+            ("📄 عرض ملف Hosts", "قراءة ملف hosts للتأكد من عدم وجود توجيهات غريبة",
+             self.builtin_hosts_view),
+            ("✈️ مجموعة تيليغرام", "فتح رابط مجموعة الدعم المضبوط في الإعدادات",
+             self.open_telegram),
         ]
         for i, (title, desc, cmd) in enumerate(items):
             card = tk.Frame(grid, bg=CARD, padx=16, pady=14)
@@ -755,6 +763,76 @@ class App(tk.Tk):
                     f"إصدار التطبيق: {APP_NAME} v{APP_VERSION}")
         self._run_async(work)
 
+    def builtin_flush_dns(self):
+        def work():
+            if sys.platform.startswith("win"):
+                proc = subprocess.run(["ipconfig", "/flushdns"],
+                                      capture_output=True, text=True, timeout=30)
+                return proc.stdout.strip() or proc.stderr.strip()
+            for cmd in (["resolvectl", "flush-caches"],
+                        ["systemd-resolve", "--flush-caches"]):
+                if shutil.which(cmd[0]):
+                    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                    return proc.stdout.strip() or "تم تفريغ ذاكرة DNS ✓"
+            return "لا توجد أداة تفريغ DNS متاحة على هذا النظام."
+        self._run_async(work)
+
+    def builtin_proxy_status(self):
+        def work():
+            if sys.platform.startswith("win"):
+                import winreg
+                try:
+                    key = winreg.OpenKey(
+                        winreg.HKEY_CURRENT_USER,
+                        r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
+                    enabled = winreg.QueryValueEx(key, "ProxyEnable")[0]
+                    server = ""
+                    try:
+                        server = winreg.QueryValueEx(key, "ProxyServer")[0]
+                    except OSError:
+                        pass
+                    return (f"بروكسي النظام: {'مفعّل' if enabled else 'غير مفعّل'}\n"
+                            f"الخادم: {server or '—'}\n\n"
+                            "إذا كان مفعّلاً وأنت لم تفعّله، فقد يكون من برنامج آخر؛ "
+                            "راجعه من إعدادات ويندوز ← الشبكة ← البروكسي.")
+                except OSError as exc:
+                    return f"تعذر قراءة إعدادات البروكسي: {exc}"
+            proxies = {k: os.environ.get(k, "") for k in
+                       ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY")}
+            lines = [f"{k} = {v or '—'}" for k, v in proxies.items()]
+            return "متغيرات البروكسي:\n" + "\n".join(lines)
+        self._run_async(work)
+
+    def builtin_hosts_view(self):
+        def work():
+            if sys.platform.startswith("win"):
+                path = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
+                                    "System32", "drivers", "etc", "hosts")
+            else:
+                path = "/etc/hosts"
+            try:
+                with open(path, encoding="utf-8", errors="ignore") as f:
+                    content = f.read()
+            except OSError as exc:
+                return f"تعذر قراءة {path}: {exc}"
+            active = [ln for ln in content.splitlines()
+                      if ln.strip() and not ln.strip().startswith("#")]
+            return (f"الملف: {path}\n"
+                    f"التوجيهات الفعّالة: {len(active)}\n\n"
+                    + ("\n".join(active) if active else "(لا توجد توجيهات فعّالة)")
+                    + "\n\nأي توجيه لم تضعه بنفسك يستحق المراجعة.")
+        self._run_async(work)
+
+    def open_telegram(self):
+        url = self.settings.data.get("telegram_url", "").strip()
+        if url:
+            webbrowser.open(url)
+            self._set_status("تم فتح مجموعة تيليغرام")
+        else:
+            messagebox.showinfo(APP_NAME,
+                                "ضع رابط مجموعة تيليغرام في الإعدادات أولاً.")
+            self.show_page(self.PAGES[4])
+
     # ---------------- سجل الصيانة ----------------
     def _page_repairs(self, frame):
         form = tk.Frame(frame, bg=CARD, padx=14, pady=12)
@@ -850,6 +928,12 @@ class App(tk.Tk):
         tk.Entry(frame, textvariable=self.url_var, bg=CARD, fg=TEXT,
                  insertbackground=TEXT, relief="flat", font=("Segoe UI", 10)
                  ).pack(fill="x", ipady=5)
+        label("رابط مجموعة تيليغرام للدعم:")
+        self.telegram_var = tk.StringVar(
+            value=self.settings.data.get("telegram_url", ""))
+        tk.Entry(frame, textvariable=self.telegram_var, bg=CARD, fg=TEXT,
+                 insertbackground=TEXT, relief="flat", font=("Segoe UI", 10)
+                 ).pack(fill="x", ipady=5)
         row2 = tk.Frame(frame, bg=BG)
         row2.pack(fill="x", pady=10)
         self._btn(row2, "حفظ الإعدادات", self.save_settings,
@@ -877,6 +961,7 @@ class App(tk.Tk):
     def save_settings(self):
         self.settings.data["accent"] = self.accent_var.get()
         self.settings.data["update_url"] = self.url_var.get().strip()
+        self.settings.data["telegram_url"] = self.telegram_var.get().strip()
         self.settings.save()
         self.accent = ACCENTS.get(self.accent_var.get(), self.accent)
         self._set_status("تم حفظ الإعدادات (أعد تشغيل التطبيق لتطبيق اللون على كل العناصر)")
