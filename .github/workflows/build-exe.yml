@@ -1,0 +1,44 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/build-exe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare logo and icon
+        shell: pwsh
+        run: |
+          pip install pyinstaller pillow
+          python -c "import base64,pathlib; p=pathlib.Path('app/assets'); (p/'logo.png').write_bytes(base64.b64decode((p/'logo.png.b64').read_text()))"
+          python -c "from PIL import Image; im=Image.open('app/assets/logo.png'); im.save('app/assets/logo.ico', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+      - name: Build EXE
+        shell: pwsh
+        working-directory: app
+        run: |
+          python -m PyInstaller --onefile --windowed --name GhaithToolsSuite --icon assets/logo.ico --add-data "assets;assets" main.py
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path app/main.py -Pattern 'APP_VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: Ghaith Tools Suite v${{ steps.ver.outputs.version }}
+          files: app/dist/GhaithToolsSuite.exe
